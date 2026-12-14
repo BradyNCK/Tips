@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guide Gratuity</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-stone-950 text-stone-100 min-h-screen antialiased">
+  <div id="app" class="max-w-md mx-auto p-5"></div>
+
+  <script>
+    // ==========================================
+    // 1. EDIT YOUR SETTINGS HERE
+    // ==========================================
+    const ADMIN_PIN = "1472"; // Change this to your secret 4-6 digit PIN
+    const OUTFITTER_TITLE = "Thank You for Hunting With Us";
+    const SMS_INTRO = "Thanks for hunting with us! If you enjoyed your time and would like to add a tip for your guide, tap here:";
+
+    // Add or remove guides below. "photo" must match the exact filename you uploaded.
+    // "venmo" is their Venmo username WITHOUT the @ symbol.
+    const GUIDES = [
+      {
+        id: "Brady",
+        name: "Brady",
+        role: "Dog Man",
+        photo: "Brady.jpg",
+        venmo: "CBlackwood2016"
+      },
+      {
+        id: "Buck",
+        name: "Buck",
+        role: "Duck Man",
+        photo: "Buck.jpg",
+        venmo: "buckdidlake"
+      }
+    ];
+    // ==========================================
+    // END OF SETTINGS
+    // ==========================================
+
+    const app = document.getElementById("app");
+    const isAdmin = window.location.hash === "#admin";
+
+    function renderAdmin() {
+      const unlocked = sessionStorage.getItem("admin_unlocked") === "1";
+
+      if (!unlocked) {
+        app.innerHTML = `
+          <div class="min-h-[80vh] flex items-center justify-center">
+            <form id="pin-form" class="w-full bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
+              <h1 class="text-xl font-bold">Outfitter Admin</h1>
+              <p class="text-sm text-stone-400">Enter your PIN to create a client tip link.</p>
+              <input id="pin-input" type="password" inputmode="numeric" placeholder="Enter PIN"
+                class="w-full p-3.5 rounded-xl bg-stone-800 border border-stone-700 text-lg" required />
+              <p id="pin-error" class="text-red-400 text-sm hidden">Incorrect PIN. Try again.</p>
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-amber-600 font-bold text-white">
+                Unlock
+              </button>
+            </form>
+          </div>
+        `;
+        document.getElementById("pin-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          if (document.getElementById("pin-input").value === ADMIN_PIN) {
+            sessionStorage.setItem("admin_unlocked", "1");
+            renderAdmin();
+          } else {
+            document.getElementById("pin-error").classList.remove("hidden");
+          }
+        });
+        return;
+      }
+
+      const guideOptions = GUIDES.map(
+        (g) => `<option value="${g.id}">${g.name}</option>`
+      ).join("");
+
+      app.innerHTML = `
+        <div class="space-y-5 py-2">
+          <div>
+            <h1 class="text-2xl font-bold">Send Guide Tip Link</h1>
+            <p class="text-sm text-stone-400">Enter trip details to text the client.</p>
+          </div>
+
+          <div class="bg-stone-900 border border-stone-800 rounded-2xl p-5 space-y-4">
+            <div>
+              <label class="block text-sm text-stone-400 mb-1">Client Cell Number</label>
+              <input id="client-phone" type="tel" placeholder="(555) 234-5678"
+                class="w-full p-3.5 rounded-xl bg-stone-800 border border-stone-700 text-base" />
+            </div>
+
+            <div>
+              <label class="block text-sm text-stone-400 mb-1">Hunt Total ($)</label>
+              <input id="hunt-amt" type="number" inputmode="decimal" value="3500"
+                class="w-full p-3.5 rounded-xl bg-stone-800 border border-stone-700 text-base" />
+            </div>
+
+            <div>
+              <label class="block text-sm text-stone-400 mb-1">Primary Guide</label>
+              <select id="guide-1" class="w-full p-3.5 rounded-xl bg-stone-800 border border-stone-700 text-base">
+                ${guideOptions}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm text-stone-400 mb-1">Second Guide (Optional)</label>
+              <select id="guide-2" class="w-full p-3.5 rounded-xl bg-stone-800 border border-stone-700 text-base">
+                <option value="">None (Single Guide)</option>
+                ${guideOptions}
+              </select>
+            </div>
+          </div>
+
+          <div id="preview-box" class="bg-stone-900/60 border border-stone-800 rounded-xl p-3.5 text-xs text-stone-400"></div>
+
+          <a id="sms-btn" href="#"
+            class="block w-full text-center py-4 rounded-2xl bg-amber-600 active:bg-amber-500 font-bold text-lg text-white shadow-lg">
+            Open Text Message &amp; Send
+          </a>
+
+          <button id="copy-btn" type="button"
+            class="w-full py-3 rounded-2xl bg-stone-800 active:bg-stone-700 text-sm font-medium text-stone-200">
+            Copy Tip Link Only
+          </button>
+        </div>
+      `;
+
+      const phoneEl = document.getElementById("client-phone");
+      const amtEl = document.getElementById("hunt-amt");
+      const g1El = document.getElementById("guide-1");
+      const g2El = document.getElementById("guide-2");
+      const smsBtn = document.getElementById("sms-btn");
+      const copyBtn = document.getElementById("copy-btn");
+      const previewBox = document.getElementById("preview-box");
+
+      let currentTipUrl = "";
+
+      function updateLinks() {
+        const baseUrl = window.location.origin + window.location.pathname;
+        const amt = Math.max(0, Number(amtEl.value) || 0);
+        const g1 = g1El.value;
+        const g2 = g2El.value;
+        const gParam = g2 && g2 !== g1 ? `${g1},${g2}` : g1;
+
+        currentTipUrl = `${baseUrl}?amt=${encodeURIComponent(amt)}&g=${encodeURIComponent(gParam)}`;
+
+        const digits = phoneEl.value.replace(/\D/g, "");
+        const formattedPhone = digits.length === 10 ? `+1${digits}` : digits ? `+${digits}` : "";
+        const msg = encodeURIComponent(`${SMS_INTRO} ${currentTipUrl}`);
+        smsBtn.href = `sms:${formattedPhone}?body=${msg}`;
+
+        previewBox.innerHTML = `
+          Client will see: <strong class="text-stone-200">10% ($${Math.round(amt * 0.1)})</strong>,
+          <strong class="text-stone-200">15% ($${Math.round(amt * 0.15)})</strong>,
+          <strong class="text-stone-200">20% ($${Math.round(amt * 0.2)})</strong>
+        `;
+      }
+
+      [phoneEl, amtEl, g1El, g2El].forEach((el) => el.addEventListener("input", updateLinks));
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(currentTipUrl);
+        copyBtn.textContent = "Link Copied!";
+        setTimeout(() => (copyBtn.textContent = "Copy Tip Link Only"), 2000);
+      });
+
+      updateLinks();
+    }
+
+    function renderTipPage() {
+      const params = new URLSearchParams(window.location.search);
+      const huntAmount = Math.max(0, Number(params.get("amt")) || 0);
+      const requestedIds = (params.get("g") || "").split(",").filter(Boolean);
+      const matched = GUIDES.filter((g) => requestedIds.includes(g.id));
+      const activeGuides = matched.length > 0 ? matched : [GUIDES[0]];
+
+      let recipientMode = activeGuides.length > 1 ? "both" : activeGuides[0].id;
+      let selectedPct = 15;
+      let customDollar = "";
+
+      function draw() {
+        const tipTotal =
+          selectedPct === "custom"
+            ? Math.max(0, Number(customDollar) || 0)
+            : Math.round(huntAmount * (selectedPct / 100));
+
+        const targetGuides =
+          recipientMode === "both"
+            ? activeGuides
+            : activeGuides.filter((g) => g.id === recipientMode);
+
+        const perGuide = targetGuides.length > 0 ? tipTotal / targetGuides.length : 0;
+
+        const guideCardsHtml = activeGuides
+          .map(
+            (g) => `
+            <div class="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-col items-center text-center">
+              <img src="${g.photo}" alt="${g.name}"
+                onerror="this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(g.name)}&background=d97706&color=fff&size=160'"
+                class="w-20 h-20 rounded-full object-cover border-2 border-amber-500 mb-3" />
+              <div class="font-bold text-base">${g.name}</div>
+              <div class="text-xs text-stone-400">${g.role}</div>
+              <div class="mt-2 px-2.5 py-0.5 rounded-full bg-sky-950 text-sky-300 text-xs font-medium">
+                @${g.venmo}
+              </div>
+            </div>
+          `
+          )
+          .join("");
+
+        const recipientToggleHtml =
+          activeGuides.length > 1
+            ? `
+            <div class="space-y-2">
+              <label class="text-xs uppercase tracking-wider text-stone-400">Who would you like to tip?</label>
+              <div class="grid grid-cols-3 gap-2">
+                ${activeGuides
+                  .map(
+                    (g) => `
+                  <button data-mode="${g.id}" class="mode-btn py-2.5 px-2 rounded-xl text-sm font-semibold border ${
+                      recipientMode === g.id
+                        ? "bg-amber-600 border-amber-500 text-white"
+                        : "bg-stone-900 border-stone-800 text-stone-300"
+                    }">
+                    ${g.name.split(" ")[0]}
+                  </button>`
+                  )
+                  .join("")}
+                <button data-mode="both" class="mode-btn py-2.5 px-2 rounded-xl text-sm font-semibold border ${
+                  recipientMode === "both"
+                    ? "bg-amber-600 border-amber-500 text-white"
+                    : "bg-stone-900 border-stone-800 text-stone-300"
+                }">
+                  Tip Both (50/50)
+                </button>
+              </div>
+            </div>
+          `
+            : "";
+
+        const pctButtonsHtml = [10, 15, 20]
+          .map((pct) => {
+            const dollars = Math.round(huntAmount * (pct / 100));
+            return `
+              <button data-pct="${pct}" class="pct-btn py-3 rounded-xl border flex flex-col items-center ${
+                selectedPct === pct
+                  ? "bg-amber-600 border-amber-500 text-white"
+                  : "bg-stone-900 border-stone-800 text-stone-200"
+              }">
+                <span class="font-bold">${pct}%</span>
+                <span class="text-xs opacity-90">$${dollars}</span>
+              </button>
+            `;
+          })
+          .join("");
+
+        const venmoButtonsHtml =
+          tipTotal > 0
+            ? targetGuides
+                .map((g) => {
+                  const note = encodeURIComponent(`Guide Tip for ${g.name} - Thank you!`);
+                  const venmoLink = `https://venmo.com/u/${g.venmo}?txn=pay&amount=${perGuide.toFixed(2)}&note=${note}`;
+                  return `
+                    <a href="${venmoLink}" target="_blank" rel="noopener noreferrer"
+                      class="block w-full text-center py-4 rounded-2xl bg-[#008CFF] active:bg-[#0074D4] font-bold text-white shadow-lg">
+                      Tip ${g.name.split(" ")[0]} $${perGuide.toFixed(2)} on Venmo
+                    </a>
+                  `;
+                })
+                .join("")
+            : `<p class="text-center text-sm text-stone-400">Enter a custom amount above to continue.</p>`;
+
+        app.innerHTML = `
+          <div class="space-y-6 py-4">
+            <div class="text-center space-y-1">
+              <h1 class="text-2xl font-bold">${OUTFITTER_TITLE}</h1>
+              <p class="text-sm text-stone-400">100% of your tip goes directly to your guide via Venmo.</p>
+            </div>
+
+            <div class="grid gap-3 ${activeGuides.length > 1 ? "grid-cols-2" : "grid-cols-1"}">
+              ${guideCardsHtml}
+            </div>
+
+            ${recipientToggleHtml}
+
+            <div class="space-y-2">
+              <label class="text-xs uppercase tracking-wider text-stone-400">
+                Select Tip Amount ${huntAmount > 0 ? `(Based on $${huntAmount.toLocaleString()} Hunt)` : ""}
+              </label>
+              <div class="grid grid-cols-4 gap-2">
+                ${pctButtonsHtml}
+                <button data-pct="custom" class="pct-btn py-3 rounded-xl border flex flex-col items-center justify-center font-bold ${
+                  selectedPct === "custom"
+                    ? "bg-amber-600 border-amber-500 text-white"
+                    : "bg-stone-900 border-stone-800 text-stone-200"
+                }">
+                  Custom
+                </button>
+              </div>
+              ${
+                selectedPct === "custom"
+                  ? `<input id="custom-input" type="number" inputmode="decimal" placeholder="Enter custom tip ($)" value="${customDollar}"
+                      class="w-full mt-2 p-3.5 rounded-xl bg-stone-900 border border-stone-700 text-base" />`
+                  : ""
+              }
+            </div>
+
+            <div class="space-y-3 pt-1">
+              ${venmoButtonsHtml}
+              ${
+                targetGuides.length > 1 && tipTotal > 0
+                  ? `<p class="text-center text-xs text-stone-400">Tap each button above to send each guide their 50% share in Venmo.</p>`
+                  : ""
+              }
+            </div>
+          </div>
+        `;
+
+        document.querySelectorAll(".mode-btn").forEach((btn) =>
+          btn.addEventListener("click", () => {
+            recipientMode = btn.dataset.mode;
+            draw();
+          })
+        );
+
+        document.querySelectorAll(".pct-btn").forEach((btn) =>
+          btn.addEventListener("click", () => {
+            selectedPct = btn.dataset.pct === "custom" ? "custom" : Number(btn.dataset.pct);
+            draw();
+          })
+        );
+
+        const customEl = document.getElementById("custom-input");
+        if (customEl) {
+          customEl.focus();
+          customEl.addEventListener("input", (e) => {
+            customDollar = e.target.value;
+            draw();
+          });
+        }
+      }
+
+      draw();
+    }
+
+    if (isAdmin) renderAdmin();
+    else renderTipPage();
+  </script>
+</body>
+</html>
