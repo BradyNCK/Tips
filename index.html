@@ -42,6 +42,48 @@
     const app = document.getElementById("app");
     const isAdmin = window.location.hash === "#admin";
 
+    function buildVenmoLinks(guide, amount) {
+      const formattedAmount = amount.toFixed(2);
+      const recipient = encodeURIComponent(guide.venmo.replace(/^@/, "").trim());
+      const note = encodeURIComponent(`Guide Tip for ${guide.name} - Thank you!`);
+      const query = `txn=pay&amount=${formattedAmount}&note=${note}`;
+
+      return {
+        appUrl: `venmo://paycharge?txn=pay&recipients=${recipient}&amount=${formattedAmount}&note=${note}`,
+        webUrl: `https://venmo.com/${recipient}?${query}`
+      };
+    }
+
+    function openVenmo(e) {
+      const { appUrl, webUrl } = e.currentTarget.dataset;
+      if (!appUrl || !webUrl) return;
+      e.preventDefault();
+
+      let appOpened = false;
+      const cleanup = () => {
+        appOpened = true;
+        clearTimeout(fallbackTimer);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pagehide", cleanup);
+      };
+      const onVisibilityChange = () => {
+        if (document.hidden) cleanup();
+      };
+
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      window.addEventListener("pagehide", cleanup);
+
+      window.location.href = appUrl;
+
+      const fallbackTimer = setTimeout(() => {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pagehide", cleanup);
+        if (!appOpened && !document.hidden) {
+          window.location.href = webUrl;
+        }
+      }, 900);
+    }
+
     function renderAdmin() {
       const unlocked = sessionStorage.getItem("admin_unlocked") === "1";
 
@@ -178,7 +220,7 @@
       let selectedPct = 15;
       let customDollar = "";
 
-      function draw() {
+      function getTipTotals() {
         const tipTotal =
           selectedPct === "custom"
             ? Math.max(0, Number(customDollar) || 0)
@@ -190,7 +232,44 @@
             : activeGuides.filter((g) => g.id === recipientMode);
 
         const perGuide = targetGuides.length > 0 ? tipTotal / targetGuides.length : 0;
+        return { tipTotal, targetGuides, perGuide };
+      }
 
+      function renderVenmoActions() {
+        const container = document.getElementById("venmo-actions");
+        if (!container) return;
+
+        const { tipTotal, targetGuides, perGuide } = getTipTotals();
+
+        if (tipTotal <= 0) {
+          container.innerHTML = `<p class="text-center text-sm text-stone-400">Enter a custom amount above to continue.</p>`;
+          return;
+        }
+
+        container.innerHTML =
+          targetGuides
+            .map((g) => {
+              const { appUrl, webUrl } = buildVenmoLinks(g, perGuide);
+              return `
+                <a href="${webUrl}"
+                  data-app-url="${appUrl}"
+                  data-web-url="${webUrl}"
+                  class="venmo-btn block w-full text-center py-4 rounded-2xl bg-[#008CFF] active:bg-[#0074D4] font-bold text-white shadow-lg">
+                  Tip ${g.name.split(" ")[0]} $${perGuide.toFixed(2)} on Venmo
+                </a>
+              `;
+            })
+            .join("") +
+          (targetGuides.length > 1
+            ? `<p class="text-center text-xs text-stone-400">Tap each button above to send each guide their 50% share in Venmo.</p>`
+            : "");
+
+        container.querySelectorAll(".venmo-btn").forEach((btn) =>
+          btn.addEventListener("click", openVenmo)
+        );
+      }
+
+      function draw() {
         const guideCardsHtml = activeGuides
           .map(
             (g) => `
@@ -254,22 +333,6 @@
           })
           .join("");
 
-        const venmoButtonsHtml =
-          tipTotal > 0
-            ? targetGuides
-                .map((g) => {
-                  const note = encodeURIComponent(`Guide Tip for ${g.name} - Thank you!`);
-                  const venmoLink = `https://venmo.com/u/${g.venmo}?txn=pay&amount=${perGuide.toFixed(2)}&note=${note}`;
-                  return `
-                    <a href="${venmoLink}" target="_blank" rel="noopener noreferrer"
-                      class="block w-full text-center py-4 rounded-2xl bg-[#008CFF] active:bg-[#0074D4] font-bold text-white shadow-lg">
-                      Tip ${g.name.split(" ")[0]} $${perGuide.toFixed(2)} on Venmo
-                    </a>
-                  `;
-                })
-                .join("")
-            : `<p class="text-center text-sm text-stone-400">Enter a custom amount above to continue.</p>`;
-
         app.innerHTML = `
           <div class="space-y-6 py-4">
             <div class="text-center space-y-1">
@@ -305,14 +368,7 @@
               }
             </div>
 
-            <div class="space-y-3 pt-1">
-              ${venmoButtonsHtml}
-              ${
-                targetGuides.length > 1 && tipTotal > 0
-                  ? `<p class="text-center text-xs text-stone-400">Tap each button above to send each guide their 50% share in Venmo.</p>`
-                  : ""
-              }
-            </div>
+            <div id="venmo-actions" class="space-y-3 pt-1"></div>
           </div>
         `;
 
@@ -335,9 +391,11 @@
           customEl.focus();
           customEl.addEventListener("input", (e) => {
             customDollar = e.target.value;
-            draw();
+            renderVenmoActions();
           });
         }
+
+        renderVenmoActions();
       }
 
       draw();
